@@ -2,6 +2,15 @@
 #include "git2/sys/remote.h"
 #include "git2/sys/transport.h"
 
+void test_transport_ssh_exec__initialize(void)
+{
+	git_libgit2_opts(GIT_OPT_SET_SSH_BACKEND, "exec");
+}
+
+void test_transport_ssh_exec__cleanup(void)
+{
+	git_libgit2_opts(GIT_OPT_SET_SSH_BACKEND, NULL);
+}
 
 void test_transport_ssh_exec__reject_injection_username(void)
 {

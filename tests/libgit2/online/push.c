@@ -25,6 +25,7 @@ static char *_remote_push_options = NULL;
 
 static char *_orig_ssh_cmd = NULL;
 static char *_ssh_cmd = NULL;
+static char *_ssh_backend = NULL;
 
 static int cred_acquire_cb(git_credential **, const char *, const char *, unsigned int, void *);
 
@@ -378,6 +379,7 @@ void test_online_push__initialize(void)
 
 	_orig_ssh_cmd = cl_getenv("GIT_SSH");
 	_ssh_cmd = cl_getenv("GITTEST_SSH_CMD");
+	_ssh_backend = cl_getenv("GITTEST_SSH_BACKEND");
 
 	if (_ssh_cmd)
 		cl_setenv("GIT_SSH", _ssh_cmd);
@@ -390,6 +392,9 @@ void test_online_push__initialize(void)
 
 	if (_remote_expectcontinue)
 		git_libgit2_opts(GIT_OPT_ENABLE_HTTP_EXPECT_CONTINUE, 1);
+
+	if (_ssh_backend)
+		cl_git_pass(git_libgit2_opts(GIT_OPT_SET_SSH_BACKEND, _ssh_backend));
 
 	cl_git_pass(git_remote_create(&_remote, _repo, "test", _remote_url));
 
@@ -441,11 +446,13 @@ void test_online_push__cleanup(void)
 
 	git__free(_orig_ssh_cmd);
 	git__free(_ssh_cmd);
+	git__free(_ssh_backend);
 
 	/* Freed by cl_git_sandbox_cleanup */
 	_repo = NULL;
 
 	git_libgit2_opts(GIT_OPT_ENABLE_HTTP_EXPECT_CONTINUE, 0);
+	git_libgit2_opts(GIT_OPT_SET_SSH_BACKEND, NULL); /* Restore default SSH backend */
 
 	record_callbacks_data_clear(&_record_cbs_data);
 

@@ -5,6 +5,7 @@
 #include "remote.h"
 #include "futils.h"
 #include "refs.h"
+#include "transports/ssh.h"
 
 #define LIVE_REPO_URL "http://github.com/libgit2/TestGitRepository"
 #define LIVE_REPO_AS_DIR "http:/github.com/libgit2/TestGitRepository"
@@ -50,6 +51,10 @@ static char *_orig_no_proxy = NULL;
 
 static char *_ssh_cmd = NULL;
 static char *_orig_ssh_cmd = NULL;
+
+static char *_ssh_backend = NULL;
+static bool _using_libssh2 = false;
+static bool _using_libssh2_memory_credentials = false;
 
 static int ssl_cert(git_cert *cert, int valid, const char *host, void *payload)
 {
@@ -107,6 +112,7 @@ void test_online_clone__initialize(void)
 
 	_orig_ssh_cmd = cl_getenv("GIT_SSH");
 	_ssh_cmd = cl_getenv("GITTEST_SSH_CMD");
+	_ssh_backend = cl_getenv("GITTEST_SSH_BACKEND");
 
 	if (_ssh_cmd)
 		cl_setenv("GIT_SSH", _ssh_cmd);
@@ -115,6 +121,16 @@ void test_online_clone__initialize(void)
 
 	if (_remote_expectcontinue)
 		git_libgit2_opts(GIT_OPT_ENABLE_HTTP_EXPECT_CONTINUE, 1);
+
+	if (_ssh_backend)
+		cl_git_pass(git_libgit2_opts(GIT_OPT_SET_SSH_BACKEND, _ssh_backend));
+
+	_using_libssh2 = !strcmp(git_ssh__backend_name(), "libssh2");
+#ifdef GIT_SSH_LIBSSH2_MEMORY_CREDENTIALS
+	_using_libssh2_memory_credentials = _using_libssh2;
+#else
+	_using_libssh2_memory_credentials = false;
+#endif
 
 #if !defined(GIT_WIN32)
 	/*
@@ -176,12 +192,13 @@ void test_online_clone__cleanup(void)
 
 	cl_setenv("GIT_SSH", _orig_ssh_cmd);
 	git__free(_orig_ssh_cmd);
-
 	git__free(_ssh_cmd);
+	git__free(_ssh_backend);
 
 	git_libgit2_opts(GIT_OPT_SET_SSL_CERT_LOCATIONS, NULL, NULL);
 	git_libgit2_opts(GIT_OPT_SET_SERVER_TIMEOUT, 0);
 	git_libgit2_opts(GIT_OPT_SET_SERVER_CONNECT_TIMEOUT, 0);
+	git_libgit2_opts(GIT_OPT_SET_SSH_BACKEND, NULL);
 }
 
 void test_online_clone__network_full(void)
@@ -663,9 +680,8 @@ static int github_credentials(
 
 void test_online_clone__ssh_github(void)
 {
-#if !defined(GIT_SSH) || !defined(GIT_SSH_LIBSSH2_MEMORY_CREDENTIALS)
-	clar__skip();
-#endif
+	if (!_using_libssh2_memory_credentials)
+		clar__skip();
 
 	if (!_github_ssh_pubkey || !_github_ssh_privkey)
 		clar__skip();
@@ -680,9 +696,8 @@ void test_online_clone__ssh_github(void)
 
 void test_online_clone__ssh_github_shallow(void)
 {
-#if !defined(GIT_SSH) || !defined(GIT_SSH_LIBSSH2_MEMORY_CREDENTIALS)
-	clar__skip();
-#endif
+	if (!_using_libssh2_memory_credentials)
+		clar__skip();
 
 	if (!_github_ssh_pubkey || !_github_ssh_privkey)
 		clar__skip();
@@ -700,9 +715,9 @@ void test_online_clone__ssh_auth_methods(void)
 {
 	int with_user;
 
-#ifndef GIT_SSH_LIBSSH2
-	clar__skip();
-#endif
+	if (!_using_libssh2)
+		clar__skip();
+
 	g_options.fetch_opts.callbacks.credentials = check_ssh_auth_methods;
 	g_options.fetch_opts.callbacks.payload = &with_user;
 	g_options.fetch_opts.callbacks.certificate_check = succeed_certificate_check;
@@ -722,9 +737,8 @@ void test_online_clone__ssh_auth_methods(void)
  */
 void test_online_clone__ssh_certcheck_accepts_unknown(void)
 {
-#if !defined(GIT_SSH_LIBSSH2) || !defined(GIT_SSH_LIBSSH2_MEMORY_CREDENTIALS)
-	clar__skip();
-#endif
+	if (!_using_libssh2_memory_credentials)
+		clar__skip();
 
 	if (!_github_ssh_pubkey || !_github_ssh_privkey)
 		clar__skip();
@@ -751,9 +765,8 @@ void test_online_clone__ssh_certcheck_override_knownhosts(void)
 {
 	git_str knownhostsfile = GIT_STR_INIT;
 
-#if !defined(GIT_SSH) || !defined(GIT_SSH_LIBSSH2_MEMORY_CREDENTIALS)
-	clar__skip();
-#endif
+	if (!_using_libssh2_memory_credentials)
+		clar__skip();
 
 	if (!_github_ssh_pubkey || !_github_ssh_privkey || !_github_ssh_remotehostkey)
 		clar__skip();
@@ -840,9 +853,8 @@ static int cred_foo_bar(git_credential **cred, const char *url, const char *user
 
 void test_online_clone__ssh_cannot_change_username(void)
 {
-#ifndef GIT_SSH_LIBSSH2
-	clar__skip();
-#endif
+	if (!_using_libssh2)
+		clar__skip();
 
 	g_options.fetch_opts.callbacks.credentials = cred_foo_bar;
 
@@ -885,9 +897,8 @@ static int ssh_certificate_check(git_cert *cert, int valid, const char *host, vo
 
 void test_online_clone__ssh_cert(void)
 {
-#ifndef GIT_SSH_LIBSSH2
-	cl_skip();
-#endif
+	if (!_using_libssh2)
+		cl_skip();
 
 	g_options.fetch_opts.callbacks.certificate_check = ssh_certificate_check;
 
@@ -945,9 +956,9 @@ static int ssh_memory_cred_cb(git_credential **cred, const char *url, const char
 
 void test_online_clone__ssh_memory_auth(void)
 {
-#ifndef GIT_SSH_LIBSSH2_MEMORY_CREDENTIALS
-	clar__skip();
-#endif
+	if (!_using_libssh2_memory_credentials)
+		clar__skip();
+
 	if (!_remote_url || !_remote_user || !_remote_ssh_privkey || strncmp(_remote_url, "ssh://", 5) != 0)
 		clar__skip();
 
@@ -963,10 +974,10 @@ void test_online_clone__certificate_invalid(void)
 	cl_git_fail_with(GIT_ECERTIFICATE,
 		git_clone(&g_repo, "https://github.com/libgit2/TestGitRepository", "./foo", &g_options));
 
-#ifdef GIT_SSH_LIBSSH2
-	cl_git_fail_with(GIT_ECERTIFICATE,
-		git_clone(&g_repo, "ssh://github.com/libgit2/TestGitRepository", "./foo", &g_options));
-#endif
+	if (_using_libssh2) {
+		cl_git_fail_with(GIT_ECERTIFICATE,
+			git_clone(&g_repo, "ssh://github.com/libgit2/TestGitRepository", "./foo", &g_options));
+	}
 }
 
 void test_online_clone__certificate_valid(void)
